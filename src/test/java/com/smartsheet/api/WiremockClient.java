@@ -79,4 +79,26 @@ public class WiremockClient {
 
         return requests.get(0);
     }
+
+    /**
+     * Find all requests with a given x-request-id header, in the order WireMock received them.
+     *
+     * @param requestId id of the request
+     * @return the matched wiremock requests, empty if none were found
+     */
+    public List<LoggedRequest> findAllWiremockRequests(String requestId) {
+        WireMock.configureFor(8082);
+        return WireMock.findAll(
+                RequestPatternBuilder.newRequestPattern()
+                        .withHeader("x-request-id", WireMock.equalTo(requestId))
+        );
+    }
+
+    /**
+     * Reset the state of all WireMock scenarios to "Started".
+     */
+    public void resetScenarios() {
+        WireMock.configureFor(8082);
+        WireMock.resetAllScenarios();
+    }
 }
