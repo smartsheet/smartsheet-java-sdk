@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `DataClassificationSettings`, `DataClassificationLabel`, `DataClassificationDowngradeApprovalSettings`, `DataClassificationApproverEntry`, and `DataClassificationLabelApproverEntry` models.
 - `DataClassificationDowngradeApprovalMode` and `DataClassificationApproverType` enums.
 
+### Changed
+- ⚠️ **BREAKING**: Upgraded Apache HttpClient from 4.5.13 to 5.6.5. Apache types in the SDK's public surface moved from `org.apache.http.*` to `org.apache.hc.*`: the `DefaultHttpClient(CloseableHttpClient, JsonSerializer)` constructor, `DefaultHttpClient.createApacheRequest(...)` (now returns `HttpUriRequestBase`), and `DefaultHttpClient.logRequest(...)` and `RequestAndResponseData.of(...)` (now take `HttpUriRequestBase`). See Migration below.
+- `commons-codec` is now an explicit dependency, because HttpClient 5 no longer brings it in.
+- The default HTTP client keeps its previous retry behavior (3 immediate retries of I/O failures, and no automatic retry of 429/503 beyond the SDK's own) and checks that a pooled connection is still alive before reusing it.
+- Multipart uploads (a discussion or comment with an attachment) now go through the SDK's `HttpClient`, so they get the same retries, proxy or custom-client configuration, and trace logging as other requests. The body is sent with a `Content-Length` instead of chunked, and the parts no longer carry a `Content-Transfer-Encoding` header. File names are still sent as ASCII, with `?` for other characters.
+- A response without a `Content-Type` header no longer causes a `NullPointerException`.
+
+### Fixed
+- ⚠️ **BEHAVIOR CHANGE**: Methods that upload an attachment as multipart (`createDiscussionWithAttachment` and `addCommentWithAttachment`) returned `null` when the API answered with an error, for example an invalid token, a missing sheet or a rejected request. They now throw the same exceptions as the other methods (`AuthorizationException`, `ResourceNotFoundException`, `InvalidRequestException`, ...). If your code checks these methods' result for `null` to detect a failed upload, catch the exception instead.
+
+### Removed
+- ⚠️ **BREAKING**: Removed `com.smartsheet.api.internal.http.HttpPatch` and `com.smartsheet.api.internal.http.HttpDeleteWithBody`. HttpClient 5 provides `HttpPatch` and `HttpDelete` that accept a body (`org.apache.hc.client5.http.classic.methods`).
+
+### Migration
+If you subclass `DefaultHttpClient`, or inject your own Apache client into it:
+1. Replace `org.apache.http.*` imports with their HttpClient 5 equivalents: `HttpRequestBase` -> `org.apache.hc.client5.http.classic.methods.HttpUriRequestBase`, `RequestConfig` -> `org.apache.hc.client5.http.config.RequestConfig`, `HttpHost` -> `org.apache.hc.core5.http.HttpHost`, `HttpClientBuilder` -> `org.apache.hc.client5.http.impl.classic.HttpClientBuilder`, `BasicHeader` -> `org.apache.hc.core5.http.message.BasicHeader`.
+2. `new HttpHost(host, port, scheme)` becomes `new HttpHost(scheme, host, port)`.
+3. `request.getURI()` becomes `request.getUri()` (throws `URISyntaxException`), `getAllHeaders()` becomes `getHeaders()`, and `response.getStatusLine().getStatusCode()` becomes `response.getCode()`.
+4. If your build declares `org.apache.httpcomponents:httpclient` or `httpmime` 4.x only for the SDK, remove them.
+5. If you inject your own `CloseableHttpClient`, it keeps your configuration. HttpClient 5 retries 429/503 by default, which stacks on the SDK's own retry, so use a retry strategy that doesn't. Consider `setValidateAfterInactivity` on its connection config, so that connections closed while idle are not reused.
+
+The proxy sample in [ADVANCED.md](ADVANCED.md) has been updated accordingly.
+
 ## [5.0.0] - 2026-11-16
 
 ### Added

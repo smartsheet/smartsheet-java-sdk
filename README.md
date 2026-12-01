@@ -34,7 +34,7 @@ The current artifact version reference can be found [here](https://central.sonat
 [SDK jar files on Maven Central](https://central.sonatype.com/artifact/com.smartsheet/smartsheet-sdk-java). Navigate to the desired version and download the jar. This jar requires that all of the following dependencies are manually added to the path:
 
 ```
-    Apache HttpComponents 4.5
+    Apache HttpClient 5.x (org.apache.httpcomponents.client5:httpclient5) and Apache Commons Codec
     Simple Logging Facade for Java 1.7.12
     Jackson FasterXML 2.6.2
     Jackson Core 2.6.2
