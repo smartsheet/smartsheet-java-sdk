@@ -16,6 +16,9 @@
 
 package com.smartsheet.api.internal;
 
+import com.smartsheet.api.AuthorizationException;
+import com.smartsheet.api.InvalidRequestException;
+import com.smartsheet.api.ResourceNotFoundException;
 import com.smartsheet.api.internal.http.DefaultHttpClient;
 import com.smartsheet.api.internal.http.ScriptedHttpServer;
 import com.smartsheet.api.internal.http.ScriptedHttpServer.RecordedRequest;
@@ -42,11 +45,13 @@ import java.util.Locale;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Characterization tests for the bytes that attachment uploads put on the wire. The multipart uploads
- * ({@code createResourceWithAttachment} and the public {@code attachFile(url, T, partName, ...)}) are built with the
- * HTTP library's multipart builder, and the streamed (non-multipart) upload goes through {@link DefaultHttpClient}.
+ * Tests for the bytes that attachment uploads put on the wire, and for how multipart uploads handle errors and retries.
+ * The multipart uploads ({@code createResourceWithAttachment} and the public {@code attachFile(url, T, partName, ...)})
+ * are built with the HTTP library's multipart builder and sent through {@link DefaultHttpClient}, like the streamed
+ * (non-multipart) upload.
  * The real Smartsheet API parses these requests, so their exact structure must not change silently.
  */
 class MultipartUploadWireFormatTest {
@@ -159,6 +164,21 @@ class MultipartUploadWireFormatTest {
         assertThat(parts.get(1).disposition()).isEqualTo("form-data; name=\"file\"; filename=\"r?sum? ??.txt\"");
     }
 
+    @Test
+    void nonAsciiFileNameIsSentAsAsciiThroughPublicAttachFile() throws Exception {
+        // The Smartsheet API rejects the RFC 5987 filename* parameter (HTTP 400, error code 1011) that a non-ASCII name
+        // would otherwise get, so the name must reach the wire as plain ASCII on every multipart path
+        server.enqueue(Reply.json(200, fixture(ATTACHMENT_JSON)));
+        String fileName = "r" + (char) 0xE9 + "sum" + (char) 0xE9 + " " + (char) 0x4E2D + (char) 0x6587 + ".pdf";
+        Comment metadata = new Comment.AddCommentBuilder().setText("x").build();
+
+        new SheetAttachmentResourcesImpl(smartsheet).attachFile(
+                "sheets/1234/attachments", metadata, "metadata", new ByteArrayInputStream(binaryContent()), "application/pdf", fileName);
+
+        List<Part> parts = assertMultipartRequest(server.request(0), "/1.1/sheets/1234/attachments");
+        assertThat(parts.get(1).disposition()).isEqualTo("form-data; name=\"file\"; filename=\"r?sum? ??.pdf\"");
+    }
+
     // ---------------------------------------------------------------------------------------------------------
     // Multipart upload: public attachFile(url, T, partName, ...)
     // ---------------------------------------------------------------------------------------------------------
@@ -184,7 +204,7 @@ class MultipartUploadWireFormatTest {
     }
 
     @Test
-    void multipartPartsCarryTheseHeadersAndTheRequestHasNoChunkedBody() throws Exception {
+    void multipartPartsCarryTheseHeadersAndTheRequestHasAKnownLength() throws Exception {
         server.enqueue(Reply.json(200, fixture(ATTACHMENT_JSON)));
         Comment metadata = new Comment.AddCommentBuilder().setText("x").build();
 
@@ -192,14 +212,78 @@ class MultipartUploadWireFormatTest {
                 "sheets/1234/attachments", metadata, "metadata", new ByteArrayInputStream(binaryContent()), "application/pdf", "d.pdf");
 
         List<Part> parts = assertMultipartRequest(server.request(0), "/1.1/sheets/1234/attachments");
-        // exactly which headers each part carries (names only) - a snapshot of the current multipart builder output
-        assertThat(parts.get(0).headers.keySet()).containsExactly("content-disposition", "content-type", "content-transfer-encoding");
-        assertThat(parts.get(1).headers.keySet()).containsExactly("content-disposition", "content-type", "content-transfer-encoding");
-        assertThat(parts.get(0).header("content-transfer-encoding")).isEqualTo("8bit");
-        assertThat(parts.get(1).header("content-transfer-encoding")).isEqualTo("binary");
-        // the length of a stream part is unknown up front, so the body is sent chunked
-        assertThat(server.request(0).header("Transfer-Encoding")).isEqualTo("chunked");
-        assertThat(server.request(0).header("Content-Length")).isNull();
+        // exactly which headers each part carries (names only). 5.x no longer adds Content-Transfer-Encoding (4.x sent 8bit/binary)
+        assertThat(parts.get(0).headers.keySet()).containsExactly("content-disposition", "content-type");
+        assertThat(parts.get(1).headers.keySet()).containsExactly("content-disposition", "content-type");
+        // the body is built in memory (so that it can be sent again on a retry), which means its length is known and
+        // it is no longer sent chunked (4.x streamed the file part, so it was)
+        assertThat(server.request(0).header("Transfer-Encoding")).isNull();
+        assertThat(server.request(0).header("Content-Length")).isEqualTo(String.valueOf(server.request(0).body().length));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Multipart uploads go through the SDK HttpClient: errors are raised and retries re-send the whole body
+    // ---------------------------------------------------------------------------------------------------------
+
+    @Test
+    void discussionWithAttachmentRaisesTypedExceptionsForErrorResponses() throws Exception {
+        File file = fileWith("note.txt", binaryContent());
+        Discussion discussion = new Discussion.CreateDiscussionBuilder().setTitle("t")
+                .setComment(new Comment.AddCommentBuilder().setText("c").build()).build();
+        SheetDiscussionResourcesImpl resources = new SheetDiscussionResourcesImpl(smartsheet);
+
+        server.enqueue(Reply.json(401, "{\"errorCode\":1002,\"message\":\"Your Access Token is invalid.\"}"));
+        assertThatThrownBy(() -> resources.createDiscussionWithAttachment(1234L, discussion, file, "text/plain"))
+                .isInstanceOf(AuthorizationException.class);
+
+        server.enqueue(Reply.json(404, fixture("src/test/resources/notFoundError.json")));
+        assertThatThrownBy(() -> resources.createDiscussionWithAttachment(1234L, discussion, file, "text/plain"))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        server.enqueue(Reply.json(400, "{\"errorCode\":1011,\"message\":\"A required header was missing or invalid\"}"));
+        assertThatThrownBy(() -> resources.createDiscussionWithAttachment(1234L, discussion, file, "text/plain"))
+                .isInstanceOf(InvalidRequestException.class);
+    }
+
+    @Test
+    void publicMultipartAttachFileRaisesTypedExceptionsForErrorResponses() throws Exception {
+        Comment metadata = new Comment.AddCommentBuilder().setText("x").build();
+        SheetAttachmentResourcesImpl resources = new SheetAttachmentResourcesImpl(smartsheet);
+
+        server.enqueue(Reply.json(404, fixture("src/test/resources/notFoundError.json")));
+        assertThatThrownBy(() -> resources.attachFile("sheets/1234/attachments", metadata, "metadata",
+                new ByteArrayInputStream(binaryContent()), "application/pdf", "d.pdf"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void multipartUploadIsRetriedOnRateLimitWithTheCompleteBodyEachTime() throws Exception {
+        List<Integer> backoffsAsked = new ArrayList<>();
+        DefaultHttpClient fastRetries = new DefaultHttpClient() {
+            @Override
+            public long calcBackoff(int previousAttempts, long totalElapsedTimeMillis, com.smartsheet.api.models.Error error) {
+                backoffsAsked.add(error.getErrorCode());
+                return 1;
+            }
+        };
+        SmartsheetImpl retrying = new SmartsheetImpl(server.url("/1.1/"), "accessToken", fastRetries, serializer);
+        server.enqueue(Reply.json(429, "{\"errorCode\":4003,\"message\":\"Rate limit exceeded.\"}"));
+        server.enqueue(Reply.json(200, fixture("src/test/resources/addDiscussionCommentWithAttachment.json")));
+        byte[] content = binaryContent();
+        File file = fileWith("note.txt", content);
+        Comment comment = new Comment.AddCommentBuilder().setText("retry me").build();
+
+        Comment created = new DiscussionCommentResourcesImpl(retrying).addCommentWithAttachment(1234L, 456L, comment, file, "text/plain");
+
+        assertThat(created).isNotNull();
+        assertThat(backoffsAsked).containsExactly(4003);
+        assertThat(server.requests()).hasSize(2);
+        for (int i = 0; i < 2; i++) {
+            List<Part> parts = assertMultipartRequest(server.request(i), "/1.1/sheets/1234/discussions/456/comments");
+            assertThat(parts).hasSize(2);
+            assertThat(parts.get(1).content).isEqualTo(content);
+        }
+        assertThat(server.request(1).body()).isEqualTo(server.request(0).body());
     }
 
     // ---------------------------------------------------------------------------------------------------------

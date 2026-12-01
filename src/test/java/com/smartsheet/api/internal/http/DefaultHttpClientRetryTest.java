@@ -20,20 +20,15 @@ import com.smartsheet.api.internal.http.RawSocketServer.Action;
 import com.smartsheet.api.internal.http.ScriptedHttpServer.Reply;
 import com.smartsheet.api.internal.json.JacksonJsonSerializer;
 import com.smartsheet.api.models.Error;
-import org.apache.commons.io.IOUtils;
-import org.apache.http.Header;
-import org.apache.http.HttpEntityEnclosingRequest;
-import org.apache.http.HttpVersion;
-import org.apache.http.NoHttpResponseException;
-import org.apache.http.client.ClientProtocolException;
-import org.apache.http.client.NonRepeatableRequestException;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpUriRequest;
-import org.apache.http.entity.ContentType;
-import org.apache.http.entity.StringEntity;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.message.BasicStatusLine;
-import org.apache.http.protocol.HttpContext;
+import org.apache.hc.client5.http.ClientProtocolException;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
+import org.apache.hc.core5.http.ClassicHttpRequest;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.NoHttpResponseException;
+import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.http.protocol.HttpContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -317,61 +312,37 @@ class DefaultHttpClientRetryTest {
 
     private static CloseableHttpResponse okResponse() throws IOException {
         CloseableHttpResponse ok = mock(CloseableHttpResponse.class);
-        when(ok.getStatusLine()).thenReturn(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
-        when(ok.getAllHeaders()).thenReturn(new Header[0]);
+        when(ok.getCode()).thenReturn(200);
+        when(ok.getReasonPhrase()).thenReturn("OK");
+        when(ok.getHeaders()).thenReturn(new Header[0]);
         when(ok.getEntity()).thenReturn(new StringEntity(OK_JSON, ContentType.APPLICATION_JSON));
         return ok;
     }
 
     @Test
-    void resetsBodyAndRetriesAfterNonRepeatableRequestException() throws Exception {
-        CloseableHttpClient apache = mock(CloseableHttpClient.class);
-        List<String> bodiesSeen = new ArrayList<>();
-        CloseableHttpResponse ok = okResponse();
-        when(apache.execute(any(HttpUriRequest.class), any(HttpContext.class))).thenAnswer(invocation -> {
-            HttpUriRequest sent = invocation.getArgument(0);
-            bodiesSeen.add(IOUtils.toString(((HttpEntityEnclosingRequest) sent).getEntity().getContent(), StandardCharsets.UTF_8));
-            if (bodiesSeen.size() == 1) {
-                // what the Apache retry layer throws when it wants to retry but the entity has been consumed
-                throw new ClientProtocolException(new NonRepeatableRequestException("Cannot retry request"));
-            }
-            return ok;
-        });
-
-        try (DefaultHttpClient client = new DefaultHttpClient(apache, new JacksonJsonSerializer())) {
-            HttpResponse response = client.request(request(HttpMethod.PUT, "http://127.0.0.1:1/never-used", BODY));
-
-            assertThat(response.getStatusCode()).isEqualTo(200);
-            verify(apache, times(2)).execute(any(HttpUriRequest.class), any(HttpContext.class));
-            // the second attempt re-reads the complete original body
-            assertThat(bodiesSeen).containsExactly(BODY, BODY);
-        }
-    }
-
-    @Test
     void otherClientProtocolExceptionsBecomeHttpClientException() throws Exception {
         CloseableHttpClient apache = mock(CloseableHttpClient.class);
-        when(apache.execute(any(HttpUriRequest.class), any(HttpContext.class)))
+        when(apache.execute(any(ClassicHttpRequest.class), any(HttpContext.class)))
                 .thenThrow(new ClientProtocolException("protocol problem"));
 
         try (DefaultHttpClient client = new DefaultHttpClient(apache, new JacksonJsonSerializer())) {
             assertThatThrownBy(() -> client.request(request(HttpMethod.GET, "http://127.0.0.1:1/x", null)))
                     .isInstanceOf(HttpClientException.class)
                     .hasCauseInstanceOf(ClientProtocolException.class);
-            verify(apache, times(1)).execute(any(HttpUriRequest.class), any(HttpContext.class));
+            verify(apache, times(1)).execute(any(ClassicHttpRequest.class), any(HttpContext.class));
         }
     }
 
     @Test
     void ioExceptionsBecomeHttpClientException() throws Exception {
         CloseableHttpClient apache = mock(CloseableHttpClient.class);
-        when(apache.execute(any(HttpUriRequest.class), any(HttpContext.class))).thenThrow(new IOException("boom"));
+        when(apache.execute(any(ClassicHttpRequest.class), any(HttpContext.class))).thenThrow(new IOException("boom"));
 
         try (DefaultHttpClient client = new DefaultHttpClient(apache, new JacksonJsonSerializer())) {
             assertThatThrownBy(() -> client.request(request(HttpMethod.GET, "http://127.0.0.1:1/x", null)))
                     .isInstanceOf(HttpClientException.class)
                     .hasCauseInstanceOf(IOException.class);
-            verify(apache, times(1)).execute(any(HttpUriRequest.class), any(HttpContext.class));
+            verify(apache, times(1)).execute(any(ClassicHttpRequest.class), any(HttpContext.class));
         }
     }
 
@@ -379,24 +350,24 @@ class DefaultHttpClientRetryTest {
     void emptyResponseFromInjectedClientIsRetriedForPostButNotForGet() throws Exception {
         CloseableHttpClient apache = mock(CloseableHttpClient.class);
         CloseableHttpResponse ok = okResponse();
-        when(apache.execute(any(HttpUriRequest.class), any(HttpContext.class)))
+        when(apache.execute(any(ClassicHttpRequest.class), any(HttpContext.class)))
                 .thenThrow(new NoHttpResponseException("The target server failed to respond"))
                 .thenReturn(ok);
 
         try (DefaultHttpClient client = new DefaultHttpClient(apache, new JacksonJsonSerializer())) {
             HttpResponse response = client.request(request(HttpMethod.POST, "http://127.0.0.1:1/x", BODY));
             assertThat(response.getStatusCode()).isEqualTo(200);
-            verify(apache, times(2)).execute(any(HttpUriRequest.class), any(HttpContext.class));
+            verify(apache, times(2)).execute(any(ClassicHttpRequest.class), any(HttpContext.class));
         }
 
         CloseableHttpClient failing = mock(CloseableHttpClient.class);
-        when(failing.execute(any(HttpUriRequest.class), any(HttpContext.class)))
+        when(failing.execute(any(ClassicHttpRequest.class), any(HttpContext.class)))
                 .thenThrow(new NoHttpResponseException("The target server failed to respond"));
         try (DefaultHttpClient client = new DefaultHttpClient(failing, new JacksonJsonSerializer())) {
             assertThatThrownBy(() -> client.request(request(HttpMethod.GET, "http://127.0.0.1:1/x", null)))
                     .isInstanceOf(HttpClientException.class)
                     .hasCauseInstanceOf(NoHttpResponseException.class);
-            verify(failing, times(1)).execute(any(HttpUriRequest.class), any(HttpContext.class));
+            verify(failing, times(1)).execute(any(ClassicHttpRequest.class), any(HttpContext.class));
         }
     }
 }

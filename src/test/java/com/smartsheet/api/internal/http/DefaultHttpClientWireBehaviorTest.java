@@ -20,9 +20,9 @@ import com.smartsheet.api.Trace;
 import com.smartsheet.api.internal.http.ScriptedHttpServer.RecordedRequest;
 import com.smartsheet.api.internal.http.ScriptedHttpServer.Reply;
 import org.apache.commons.io.IOUtils;
-import org.apache.http.HttpHost;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpRequestBase;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +39,6 @@ import java.util.Set;
 
 import static com.smartsheet.api.internal.http.DefaultHttpClientRetryTest.request;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Characterization tests for what {@link DefaultHttpClient} actually puts on the wire and how it maps what comes
@@ -186,13 +185,15 @@ class DefaultHttpClientWireBehaviorTest {
     }
 
     @Test
-    void responseWithoutContentTypeCurrentlyFailsWithNullPointerException() throws Exception {
-        // Current behavior: the response mapping dereferences the Content-Type header without a null check. The real
-        // API always sends one. If an upgrade makes this succeed, that is an intentional improvement to be noted.
+    void responseWithoutContentTypeIsAcceptedNow() throws Exception {
+        // 4.x: NullPointerException, because the response mapping dereferenced the Content-Type header. 5.x returns a
+        // null content type from the entity, which the SDK now handles. Intentional improvement, noted in the CHANGELOG.
         server.enqueue(Reply.json(200, "{}").contentType(null));
         try (DefaultHttpClient client = new DefaultHttpClient()) {
-            assertThatThrownBy(() -> client.request(request(HttpMethod.GET, server.url("/no-content-type"), null)))
-                    .isInstanceOf(NullPointerException.class);
+            HttpResponse response = client.request(request(HttpMethod.GET, server.url("/no-content-type"), null));
+
+            assertThat(response.getStatusCode()).isEqualTo(200);
+            assertThat(read(response)).isEqualTo("{}".getBytes(StandardCharsets.UTF_8));
             client.releaseConnection();
         }
     }
@@ -312,16 +313,16 @@ class DefaultHttpClientWireBehaviorTest {
         private final List<String> logged = new ArrayList<>();
 
         @Override
-        public HttpRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-            HttpRequestBase apacheRequest = super.createApacheRequest(smartsheetRequest);
+        public HttpUriRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
+            HttpUriRequestBase apacheRequest = super.createApacheRequest(smartsheetRequest);
             apacheRequest.addHeader("X-Injected", "from-override");
             return apacheRequest;
         }
 
         @Override
-        public void logRequest(HttpRequestBase request, HttpEntitySnapshot requestEntity, HttpResponse response,
+        public void logRequest(HttpUriRequestBase request, HttpEntitySnapshot requestEntity, HttpResponse response,
                                HttpEntitySnapshot responseEntity, long durationMillis) throws IOException {
-            logged.add(request.getMethod() + " " + request.getURI().getPath() + " -> " + response.getStatusCode() +
+            logged.add(request.getMethod() + " " + request.getPath() + " -> " + response.getStatusCode() +
                     " body=" + (responseEntity != null));
             super.logRequest(request, requestEntity, response, responseEntity, durationMillis);
         }
@@ -358,14 +359,14 @@ class DefaultHttpClientWireBehaviorTest {
          * Override this method to inject additional headers, or setup proxy information on the request.
          */
         @Override
-        public HttpRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-            HttpRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
+        public HttpUriRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
+            HttpUriRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
 
             RequestConfig.Builder builder = RequestConfig.custom();
             if (apacheHttpRequest.getConfig() != null) {
                 builder = RequestConfig.copy(apacheHttpRequest.getConfig());
             }
-            HttpHost proxy = new HttpHost(proxyHost, proxyPort, "http");
+            HttpHost proxy = new HttpHost("http", proxyHost, proxyPort);
             builder.setProxy(proxy);
             RequestConfig config = builder.build();
             apacheHttpRequest.setConfig(config);

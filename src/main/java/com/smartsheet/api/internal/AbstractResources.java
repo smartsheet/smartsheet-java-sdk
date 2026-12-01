@@ -39,12 +39,8 @@ import com.smartsheet.api.models.PagedResult;
 import com.smartsheet.api.models.Result;
 import com.smartsheet.api.models.TokenPaginatedResult;
 import com.smartsheet.api.models.ListAssetSharesResponse;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpPost;
-import org.apache.http.entity.ContentType;
-import org.apache.http.entity.mime.MultipartEntityBuilder;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
+import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
+import org.apache.hc.core5.http.ContentType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -353,36 +349,63 @@ public abstract class AbstractResources {
         Util.throwIfNull(path, object);
         Util.throwIfEmpty(path);
 
-        HttpRequest request;
-        final String boundary = "----" + System.currentTimeMillis();
-        CloseableHttpClient httpClient = HttpClients.createDefault();
-        HttpPost uploadFile = createHttpPost(this.getSmartsheet().getBaseURI().resolve(path));
-
+        T obj = null;
         try {
-            uploadFile.setHeader(HEADER_CONTENT_TYPE, "multipart/form-data; boundary=" + boundary);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            HttpResponse response = sendMultipart(path, object, partName, inputStream, contentType, attachmentName);
+            switch (response.getStatusCode()) {
+                case 200:
+                    obj = this.getSmartsheet().getJsonSerializer().deserializeResult(objectClass,
+                            response.getEntity().getContent()).getResult();
+                    break;
+                default:
+                    handleError(response);
+            }
+        } finally {
+            this.getSmartsheet().getHttpClient().releaseConnection();
         }
+        return obj;
+    }
+
+    /**
+     * Sends a multipart/form-data POST (a JSON part followed by a file part) through the Smartsheet HttpClient, so the
+     * upload gets the same retry, proxy, trace logging and error handling as every other request.
+     * <p>
+     * The body is built in memory, because the client has to be able to send it again when it retries the request.
+     */
+    private HttpResponse sendMultipart(
+            String path,
+            Object object,
+            String partName,
+            InputStream inputStream,
+            String contentType,
+            String attachmentName
+    ) throws SmartsheetException {
+        final String boundary = "----" + System.currentTimeMillis();
 
         MultipartEntityBuilder builder = MultipartEntityBuilder.create();
         builder.setBoundary(boundary);
         builder.addTextBody(partName, this.getSmartsheet().getJsonSerializer().serialize(object), ContentType.APPLICATION_JSON);
-        builder.addBinaryBody("file", inputStream, ContentType.create(contentType), attachmentName);
-        org.apache.http.HttpEntity multipart = builder.build();
+        builder.addBinaryBody("file", inputStream, ContentType.create(contentType), asciiFileName(attachmentName));
+        org.apache.hc.core5.http.HttpEntity multipart = builder.build();
 
-        uploadFile.setEntity(multipart);
-
-        T obj = null;
-        //implement switch case
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
         try {
-            CloseableHttpResponse response = httpClient.execute(uploadFile);
-            org.apache.http.HttpEntity responseEntity = response.getEntity();
-            obj = this.getSmartsheet().getJsonSerializer().deserializeResult(objectClass,
-                    responseEntity.getContent()).getResult();
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            multipart.writeTo(body);
+        } catch (IOException e) {
+            throw new SmartsheetException(e);
         }
-        return obj;
+        byte[] bodyBytes = body.toByteArray();
+
+        final String multipartContentType = "multipart/form-data; boundary=" + boundary;
+        HttpRequest request = createHttpRequest(this.getSmartsheet().getBaseURI().resolve(path), HttpMethod.POST);
+        request.getHeaders().put(HEADER_CONTENT_TYPE, multipartContentType);
+        HttpEntity entity = new HttpEntity();
+        entity.setContentType(multipartContentType);
+        entity.setContent(new ByteArrayInputStream(bodyBytes));
+        entity.setContentLength(bodyBytes.length);
+        request.setEntity(entity);
+
+        return this.getSmartsheet().getHttpClient().request(request);
     }
 
     /**
@@ -980,13 +1003,16 @@ public abstract class AbstractResources {
         return request;
     }
 
-    protected HttpPost createHttpPost(URI uri) {
-        HttpPost httpPost = new HttpPost(uri);
-        Map<String, String> headers = createHeaders();
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            httpPost.addHeader(entry.getKey(), entry.getValue());
+    /**
+     * For a file name that is not plain ASCII, HttpClient 5 adds an RFC 5987 {@code filename*} parameter to the multipart
+     * part header, which the Smartsheet API rejects (HTTP 400, error code 1011). Encoding the name as US-ASCII, with '?' in
+     * place of every other character, keeps the part header exactly as HttpClient 4 wrote it.
+     */
+    static String asciiFileName(String fileName) {
+        if (fileName == null) {
+            return null;
         }
-        return httpPost;
+        return new String(fileName.getBytes(StandardCharsets.US_ASCII), StandardCharsets.US_ASCII);
     }
 
     /**
@@ -1039,32 +1065,18 @@ public abstract class AbstractResources {
             throws SmartsheetException {
         Util.throwIfNull(inputstream, contentType);
         Attachment attachment = null;
-        final String boundary = "----" + System.currentTimeMillis();
-
-        CloseableHttpClient httpClient = HttpClients.createDefault();
-        HttpPost uploadFile = createHttpPost(this.getSmartsheet().getBaseURI().resolve(url));
-
         try {
-            uploadFile.setHeader(HEADER_CONTENT_TYPE, "multipart/form-data; boundary=" + boundary);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-
-        MultipartEntityBuilder builder = MultipartEntityBuilder.create();
-        builder.setBoundary(boundary);
-        builder.addTextBody(partName, this.getSmartsheet().getJsonSerializer().serialize(t), ContentType.APPLICATION_JSON);
-        builder.addBinaryBody("file", inputstream, ContentType.create(contentType), attachmentName);
-        org.apache.http.HttpEntity multipart = builder.build();
-
-        uploadFile.setEntity(multipart);
-
-        try {
-            CloseableHttpResponse response = httpClient.execute(uploadFile);
-            org.apache.http.HttpEntity responseEntity = response.getEntity();
-            attachment = this.getSmartsheet().getJsonSerializer().deserializeResult(Attachment.class,
-                    responseEntity.getContent()).getResult();
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            HttpResponse response = sendMultipart(url, t, partName, inputstream, contentType, attachmentName);
+            switch (response.getStatusCode()) {
+                case 200:
+                    attachment = this.getSmartsheet().getJsonSerializer().deserializeResult(Attachment.class,
+                            response.getEntity().getContent()).getResult();
+                    break;
+                default:
+                    handleError(response);
+            }
+        } finally {
+            this.getSmartsheet().getHttpClient().releaseConnection();
         }
         return attachment;
     }
