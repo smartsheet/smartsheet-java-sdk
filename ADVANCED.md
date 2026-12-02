@@ -406,39 +406,45 @@ ProxyHttpClient proxyHttpClient = new ProxyHttpClient("localhost", 8080);
 Smartsheet smartsheet = SmartsheetFactory.custom().setHttpClient(proxyHttpClient).build();
 ``` 
 
+The proxy is set on the Apache client that the SmartsheetBuilder's client is built with. An Apache client you supply
+keeps its own configuration, so the sample also sets up the two things the default client does: no HttpClient retry
+of 429/503 responses (the SDK retries those itself), and a check that a pooled connection is still alive before it is reused.
+
 ```java
 import com.smartsheet.api.internal.http.DefaultHttpClient;
-import com.smartsheet.api.internal.http.HttpRequest;
-import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
-import org.apache.hc.client5.http.config.RequestConfig;
+import com.smartsheet.api.internal.json.JacksonJsonSerializer;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.core5.http.HttpResponse;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.util.TimeValue;
 
 public class ProxyHttpClient extends DefaultHttpClient {
 
-    private String proxyHost;
-    private Integer proxyPort;
-
-    public ProxyHttpClient(String proxyHost, Integer proxyPort) {
-        this.proxyHost = proxyHost;
-        this.proxyPort = proxyPort;
+    public ProxyHttpClient(String proxyHost, int proxyPort) {
+        super(createApacheClient(proxyHost, proxyPort), new JacksonJsonSerializer());
     }
 
-    /** Override this method to inject additional headers, or setup proxy information
-     * on the request.
-     */
-    @Override
-    public HttpUriRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-        HttpUriRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
-
-        RequestConfig.Builder builder = RequestConfig.custom();
-        if (apacheHttpRequest.getConfig() != null) {
-            builder = RequestConfig.copy(apacheHttpRequest.getConfig());
-        }
-        HttpHost proxy = new HttpHost("http", proxyHost, proxyPort);
-        builder.setProxy(proxy);
-        RequestConfig config = builder.build();
-        apacheHttpRequest.setConfig(config);
-        return apacheHttpRequest;
+    private static CloseableHttpClient createApacheClient(String proxyHost, int proxyPort) {
+        return HttpClientBuilder.create()
+                .setProxy(new HttpHost("http", proxyHost, proxyPort))
+                // retry I/O failures only; the SDK retries 429/503 itself
+                .setRetryStrategy(new DefaultHttpRequestRetryStrategy(3, TimeValue.ZERO_MILLISECONDS) {
+                    @Override
+                    public boolean retryRequest(HttpResponse response, int execCount, HttpContext context) {
+                        return false;
+                    }
+                })
+                // do not reuse a pooled connection that was closed while idle
+                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                        .setDefaultConnectionConfig(ConnectionConfig.custom()
+                                .setValidateAfterInactivity(TimeValue.ZERO_MILLISECONDS).build())
+                        .build())
+                .build();
     }
 }
 ```

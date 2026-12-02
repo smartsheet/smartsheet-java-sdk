@@ -341,9 +341,10 @@ public class DefaultHttpClient implements HttpClient {
                 logger.warn(LOG_ARG, RequestAndResponseData.of(apacheHttpRequest, requestEntityCopy, smartsheetResponse,
                         responseEntityCopy, REQUEST_RESPONSE_SUMMARY));
                 try {
-                    // check to see if the response was empty and this was a POST or PATCH. All other HTTP methods
-                    // will be automatically retried by the http client.
-                    // (POST and PATCH are non-idempotent and are not retried automatically, but are safe for us to retry)
+                    // check to see if the response was empty and this was a POST or PATCH. POST and PATCH are
+                    // non-idempotent, so the http client does not retry them, but they are safe for us to retry.
+                    // Idempotent methods without a body are retried by the http client. PUT and DELETE with a body are not:
+                    // HttpClient 5 cannot re-send a body that can only be read once.
                     if (canRetryRequest &&
                             (smartsheetRequest.getMethod() == HttpMethod.POST ||
                              smartsheetRequest.getMethod() == HttpMethod.PATCH)) {
