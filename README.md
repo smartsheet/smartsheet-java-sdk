@@ -35,6 +35,7 @@ The current artifact version reference can be found [here](https://central.sonat
 
 ```
     Apache HttpClient 5.x (org.apache.httpcomponents.client5:httpclient5) and Apache Commons Codec
+    Apache HttpCore 5.x (org.apache.httpcomponents.core5:httpcore5 and httpcore5-h2), the versions httpclient5 depends on
     Simple Logging Facade for Java 1.7.12
     Jackson FasterXML 2.6.2
     Jackson Core 2.6.2

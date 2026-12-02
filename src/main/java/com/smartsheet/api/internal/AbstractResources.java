@@ -388,24 +388,30 @@ public abstract class AbstractResources {
         builder.addBinaryBody("file", inputStream, ContentType.create(contentType), asciiFileName(attachmentName));
         org.apache.hc.core5.http.HttpEntity multipart = builder.build();
 
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        BodyBuffer body = new BodyBuffer();
         try {
             multipart.writeTo(body);
         } catch (IOException e) {
             throw new SmartsheetException(e);
         }
-        byte[] bodyBytes = body.toByteArray();
 
         final String multipartContentType = "multipart/form-data; boundary=" + boundary;
         HttpRequest request = createHttpRequest(this.getSmartsheet().getBaseURI().resolve(path), HttpMethod.POST);
         request.getHeaders().put(HEADER_CONTENT_TYPE, multipartContentType);
         HttpEntity entity = new HttpEntity();
         entity.setContentType(multipartContentType);
-        entity.setContent(new ByteArrayInputStream(bodyBytes));
-        entity.setContentLength(bodyBytes.length);
+        entity.setContent(body.toInputStream());
+        entity.setContentLength(body.size());
         request.setEntity(entity);
 
         return this.getSmartsheet().getHttpClient().request(request);
+    }
+
+    /** An in-memory buffer that can be read back without copying it, so a large upload is held in memory only once. */
+    private static final class BodyBuffer extends ByteArrayOutputStream {
+        InputStream toInputStream() {
+            return new ByteArrayInputStream(buf, 0, count);
+        }
     }
 
     /**

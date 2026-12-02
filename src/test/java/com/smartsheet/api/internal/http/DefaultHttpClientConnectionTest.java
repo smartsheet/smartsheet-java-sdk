@@ -35,6 +35,8 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,6 +55,8 @@ class DefaultHttpClientConnectionTest {
     private static final class ResettingServer implements Closeable {
         private final ServerSocket server;
         final List<String> requestLines = new CopyOnWriteArrayList<>();
+        /** Counted down once the first connection has been closed with a reset. */
+        final CountDownLatch resetSent = new CountDownLatch(1);
 
         ResettingServer() throws IOException {
             server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
@@ -98,6 +102,7 @@ class DefaultHttpClientConnectionTest {
                         Thread.sleep(300);
                         socket.setSoLinger(true, 0);
                         socket.close();
+                        resetSent.countDown();
                         return;
                     }
                     requestLine = readRequest(in);
@@ -152,8 +157,10 @@ class DefaultHttpClientConnectionTest {
                 DefaultHttpClient client = new DefaultHttpClient()) {
             client.request(DefaultHttpClientRetryTest.request(HttpMethod.GET, server.url("/first"), null));
             client.releaseConnection();
-            // let the reset arrive, well inside the 2s window in which HttpClient 4 would not re-check the connection
-            Thread.sleep(700);
+            // wait until the server has reset the connection, then give the reset a moment to arrive; this is well inside
+            // the 2s window in which HttpClient 4 would not re-check the connection
+            assertThat(server.resetSent.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(100);
 
             String body = method == HttpMethod.GET ? null : "{\"a\":1}";
             HttpResponse response = client.request(DefaultHttpClientRetryTest.request(method, server.url("/second"), body));

@@ -251,7 +251,8 @@ class DefaultHttpClientRetryTest {
         try (DefaultHttpClient client = new DefaultHttpClient()) {
             client.setMaxRetryTimeMillis(5000);
             assertThat(client.calcBackoff(1, 0, null)).isNotNegative();
-            assertThat(client.calcBackoff(1, 3000, null)).isEqualTo(-1L);
+            // the first backoff is 2000-2999 ms, so 3001 ms elapsed is over the 5000 ms budget whatever the jitter
+            assertThat(client.calcBackoff(1, 3001, null)).isEqualTo(-1L);
             assertThat(client.calcBackoff(3, 0, null)).isEqualTo(-1L);
         }
     }
