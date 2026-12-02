@@ -43,6 +43,7 @@ import java.util.UUID;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.comment;
 import static com.smartsheet.api.sdktest.comments.CommonTestConstants.TEST_DISCUSSION_ID;
 import static com.smartsheet.api.sdktest.comments.CommonTestConstants.TEST_SHEET_ID;
+import static com.smartsheet.api.sdktest.UploadResponseFixtures.commentWithIdOnly;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT_TYPE;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_NAME;
@@ -51,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestAddCommentWithAttachment {
     private static final String TEST_NAME = "/comments/add-comment-with-attachment/all-response-body-properties";
+    private static final String REQUIRED_TEST_NAME = "/comments/add-comment-with-attachment/required-response-body-properties";
 
     private static final Map<String, Object> EXPECTED_REQUEST_PART = Map.of("text", "See the attached notes");
 
@@ -97,6 +99,21 @@ public class TestAddCommentWithAttachment {
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertRequestPartEquals(wiremockRequest);
         assertThat(result).usingRecursiveComparison().isEqualTo(comment());
+    }
+
+    @Test
+    void testAddCommentWithAttachmentRequiredResponseBodyProperties() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient(REQUIRED_TEST_NAME, requestId);
+        Smartsheet smartsheet = wrapper.getSmartsheet();
+        WiremockClient wiremockClient = wrapper.getWiremockClient();
+
+        Comment result = smartsheet.sheetResources().discussionResources().commentResources()
+                .addCommentWithAttachment(TEST_SHEET_ID, TEST_DISCUSSION_ID, testRequest, testFile, FILE_CONTENT_TYPE);
+
+        LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
+        assertRequestPartEquals(wiremockRequest);
+        assertThat(result).usingRecursiveComparison().isEqualTo(commentWithIdOnly());
     }
 
     @Test

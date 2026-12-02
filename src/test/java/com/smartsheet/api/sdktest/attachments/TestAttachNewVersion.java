@@ -44,11 +44,13 @@ import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT_TYPE;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_NAME;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.attachment;
+import static com.smartsheet.api.sdktest.UploadResponseFixtures.attachmentWithIdOnly;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestAttachNewVersion {
     private static final String TEST_NAME = "/attachments/attach-new-version/all-response-body-properties";
+    private static final String REQUIRED_TEST_NAME = "/attachments/attach-new-version/required-response-body-properties";
 
     @TempDir
     Path tempDir;
@@ -91,6 +93,21 @@ public class TestAttachNewVersion {
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getBodyAsString()).isEqualTo(FILE_CONTENT);
         assertThat(result).usingRecursiveComparison().isEqualTo(attachment(AttachmentParentType.SHEET, TEST_SHEET_ID));
+    }
+
+    @Test
+    void testAttachNewVersionRequiredResponseBodyProperties() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient(REQUIRED_TEST_NAME, requestId);
+        Smartsheet smartsheet = wrapper.getSmartsheet();
+        WiremockClient wiremockClient = wrapper.getWiremockClient();
+
+        Attachment result = smartsheet.sheetResources().attachmentResources().versioningResources()
+                .attachNewVersion(TEST_SHEET_ID, TEST_ATTACHMENT_ID, testFile, FILE_CONTENT_TYPE);
+
+        LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
+        assertThat(wiremockRequest.getBodyAsString()).isEqualTo(FILE_CONTENT);
+        assertThat(result).usingRecursiveComparison().isEqualTo(attachmentWithIdOnly());
     }
 
     @Test

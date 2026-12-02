@@ -45,6 +45,7 @@ import java.util.UUID;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.discussion;
 import static com.smartsheet.api.sdktest.discussions.CommonTestConstants.TEST_ROW_ID;
 import static com.smartsheet.api.sdktest.discussions.CommonTestConstants.TEST_SHEET_ID;
+import static com.smartsheet.api.sdktest.UploadResponseFixtures.discussionWithIdOnly;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT_TYPE;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_NAME;
@@ -53,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestCreateRowDiscussionWithAttachment {
     private static final String TEST_NAME = "/discussions/create-row-discussion-with-attachment/all-response-body-properties";
+    private static final String REQUIRED_TEST_NAME = "/discussions/create-row-discussion-with-attachment/required-response-body-properties";
 
     private static final Map<String, Object> EXPECTED_REQUEST_PART = Map.of(
             "title", "Review needed",
@@ -105,6 +107,21 @@ public class TestCreateRowDiscussionWithAttachment {
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertRequestPartEquals(wiremockRequest);
         assertThat(result).usingRecursiveComparison().isEqualTo(discussion(ParentType.ROW, TEST_ROW_ID));
+    }
+
+    @Test
+    void testCreateRowDiscussionWithAttachmentRequiredResponseBodyProperties() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient(REQUIRED_TEST_NAME, requestId);
+        Smartsheet smartsheet = wrapper.getSmartsheet();
+        WiremockClient wiremockClient = wrapper.getWiremockClient();
+
+        Discussion result = smartsheet.sheetResources().rowResources().discussionResources()
+                .createDiscussionWithAttachment(TEST_SHEET_ID, TEST_ROW_ID, testRequest, testFile, FILE_CONTENT_TYPE);
+
+        LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
+        assertRequestPartEquals(wiremockRequest);
+        assertThat(result).usingRecursiveComparison().isEqualTo(discussionWithIdOnly());
     }
 
     @Test

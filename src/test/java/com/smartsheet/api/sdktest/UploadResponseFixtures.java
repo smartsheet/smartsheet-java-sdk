@@ -102,4 +102,25 @@ public final class UploadResponseFixtures {
         discussion.setId(DISCUSSION_ID);
         return discussion;
     }
+
+    /** The attachment the "required properties" mappings return: the spec marks nothing as required, so only the id. */
+    public static Attachment attachmentWithIdOnly() {
+        Attachment attachment = new Attachment();
+        attachment.setId(ATTACHMENT_ID);
+        return attachment;
+    }
+
+    /** The comment the "required properties" mappings return: only the id. */
+    public static Comment commentWithIdOnly() {
+        Comment comment = new Comment();
+        comment.setId(COMMENT_ID);
+        return comment;
+    }
+
+    /** The discussion the "required properties" mappings return: only the id. */
+    public static Discussion discussionWithIdOnly() {
+        Discussion discussion = new Discussion();
+        discussion.setId(DISCUSSION_ID);
+        return discussion;
+    }
 }

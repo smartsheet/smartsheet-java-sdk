@@ -45,11 +45,13 @@ import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_CONTENT_TYPE;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.FILE_NAME;
 import static com.smartsheet.api.sdktest.UploadResponseFixtures.attachment;
+import static com.smartsheet.api.sdktest.UploadResponseFixtures.attachmentWithIdOnly;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestAttachFileToRow {
     private static final String TEST_NAME = "/attachments/attach-file-to-row/all-response-body-properties";
+    private static final String REQUIRED_TEST_NAME = "/attachments/attach-file-to-row/required-response-body-properties";
 
     @TempDir
     Path tempDir;
@@ -92,6 +94,21 @@ public class TestAttachFileToRow {
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getBodyAsString()).isEqualTo(FILE_CONTENT);
         assertThat(result).usingRecursiveComparison().isEqualTo(attachment(AttachmentParentType.ROW, TEST_ROW_ID));
+    }
+
+    @Test
+    void testAttachFileToRowRequiredResponseBodyProperties() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient(REQUIRED_TEST_NAME, requestId);
+        Smartsheet smartsheet = wrapper.getSmartsheet();
+        WiremockClient wiremockClient = wrapper.getWiremockClient();
+
+        Attachment result = smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
+
+        LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
+        assertThat(wiremockRequest.getBodyAsString()).isEqualTo(FILE_CONTENT);
+        assertThat(result).usingRecursiveComparison().isEqualTo(attachmentWithIdOnly());
     }
 
     @Test
