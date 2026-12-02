@@ -69,7 +69,8 @@ public class TestAttachFileToRow {
         Smartsheet smartsheet = wrapper.getSmartsheet();
         WiremockClient wiremockClient = wrapper.getWiremockClient();
 
-        smartsheet.sheetResources().rowResources().attachmentResources().attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
+        smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         String path = URI.create(wiremockRequest.getUrl()).getPath();
 
@@ -85,7 +86,8 @@ public class TestAttachFileToRow {
         Smartsheet smartsheet = wrapper.getSmartsheet();
         WiremockClient wiremockClient = wrapper.getWiremockClient();
 
-        Attachment result = smartsheet.sheetResources().rowResources().attachmentResources().attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
+        Attachment result = smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
 
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getBodyAsString()).isEqualTo(FILE_CONTENT);
@@ -98,7 +100,8 @@ public class TestAttachFileToRow {
         WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient("/errors/400-response", requestId);
         Smartsheet smartsheet = wrapper.getSmartsheet();
 
-        assertThatThrownBy(() -> smartsheet.sheetResources().rowResources().attachmentResources().attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE))
+        assertThatThrownBy(() -> smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE))
                 .isInstanceOf(InvalidRequestException.class)
                 .hasMessage("Malformed Request");
     }
@@ -109,7 +112,8 @@ public class TestAttachFileToRow {
         WiremockClientWrapper wrapper = Utils.createWiremockSmartsheetClient("/errors/500-response", requestId);
         Smartsheet smartsheet = wrapper.getSmartsheet();
 
-        assertThatThrownBy(() -> smartsheet.sheetResources().rowResources().attachmentResources().attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE))
+        assertThatThrownBy(() -> smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE))
                 .isInstanceOf(InvalidRequestException.class)
                 .hasMessage("Internal Server Error");
     }
@@ -121,7 +125,8 @@ public class TestAttachFileToRow {
         Smartsheet smartsheet = wrapper.getSmartsheet();
         WiremockClient wiremockClient = wrapper.getWiremockClient();
 
-        smartsheet.sheetResources().rowResources().attachmentResources().attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
+        smartsheet.sheetResources().rowResources().attachmentResources()
+                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, testFile, FILE_CONTENT_TYPE);
 
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getHeader("Content-Disposition")).isEqualTo("attachment; filename=\"" + FILE_NAME + "\"");
@@ -137,8 +142,9 @@ public class TestAttachFileToRow {
         WiremockClient wiremockClient = wrapper.getWiremockClient();
         byte[] content = FILE_CONTENT.getBytes(StandardCharsets.UTF_8);
 
-        Attachment result = smartsheet.sheetResources().rowResources().attachmentResources()
-                .attachFile(TEST_SHEET_ID, TEST_ROW_ID, new ByteArrayInputStream(content), FILE_CONTENT_TYPE, content.length, FILE_NAME);
+        Attachment result = smartsheet.sheetResources().rowResources().attachmentResources().attachFile(
+                TEST_SHEET_ID, TEST_ROW_ID, new ByteArrayInputStream(content), FILE_CONTENT_TYPE, content.length, FILE_NAME
+        );
 
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getHeader("Content-Disposition")).isEqualTo("attachment; filename=\"" + FILE_NAME + "\"");

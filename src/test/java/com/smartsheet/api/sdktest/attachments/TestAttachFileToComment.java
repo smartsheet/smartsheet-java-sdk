@@ -142,8 +142,9 @@ public class TestAttachFileToComment {
         WiremockClient wiremockClient = wrapper.getWiremockClient();
         byte[] content = FILE_CONTENT.getBytes(StandardCharsets.UTF_8);
 
-        Attachment result = smartsheet.sheetResources().commentResources().attachmentResources()
-                .attachFile(TEST_SHEET_ID, TEST_COMMENT_ID, new ByteArrayInputStream(content), FILE_CONTENT_TYPE, content.length, FILE_NAME);
+        Attachment result = smartsheet.sheetResources().commentResources().attachmentResources().attachFile(
+                TEST_SHEET_ID, TEST_COMMENT_ID, new ByteArrayInputStream(content), FILE_CONTENT_TYPE, content.length, FILE_NAME
+        );
 
         LoggedRequest wiremockRequest = wiremockClient.findWiremockRequest(requestId);
         assertThat(wiremockRequest.getHeader("Content-Disposition")).isEqualTo("attachment; filename=\"" + FILE_NAME + "\"");
