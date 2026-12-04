@@ -19,7 +19,11 @@ package com.smartsheet.api.internal.http;
 import com.smartsheet.api.ServiceUnavailableException;
 import com.smartsheet.api.Smartsheet;
 import com.smartsheet.api.SmartsheetBuilder;
+import com.smartsheet.api.SmartsheetException;
 import com.smartsheet.api.internal.http.ScriptedHttpServer.Reply;
+import com.smartsheet.api.internal.json.JacksonJsonSerializer;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.core5.http.HttpHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -187,6 +191,64 @@ class DefaultHttpClientConnectionTest {
             assertThat(server.requests()).hasSize(1);
         } finally {
             server.close();
+        }
+    }
+
+    /** A proxy that answers every request, which for an https target is the CONNECT that opens a tunnel, with 407. */
+    private static final class RefusingProxy implements Closeable {
+        private final ServerSocket server;
+        final List<String> requestLines = new CopyOnWriteArrayList<>();
+
+        RefusingProxy() throws IOException {
+            server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
+            Thread acceptor = new Thread(this::acceptLoop);
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        int port() {
+            return server.getLocalPort();
+        }
+
+        private void acceptLoop() {
+            while (!server.isClosed()) {
+                try (Socket socket = server.accept()) {
+                    String requestLine = ResettingServer.readRequest(socket.getInputStream());
+                    if (requestLine != null) {
+                        requestLines.add(requestLine);
+                    }
+                    String reply = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\n" +
+                            "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    OutputStream out = socket.getOutputStream();
+                    out.write(reply.getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                } catch (IOException e) {
+                    return;
+                }
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+        }
+    }
+
+    @Test
+    void proxyThatRefusesTheTunnelEndsInAnSdkExceptionNotAnIllegalArgumentException() throws Exception {
+        // the request HttpClient 5 reports for a refused tunnel is the proxy's CONNECT, not one of the SDK's methods
+        try (RefusingProxy proxy = new RefusingProxy();
+                DefaultHttpClient client = new DefaultHttpClient(
+                        HttpClientBuilder.create().setProxy(new HttpHost("http", "127.0.0.1", proxy.port())).build(),
+                        new JacksonJsonSerializer())) {
+            Smartsheet smartsheet = new SmartsheetBuilder()
+                    .setBaseURI("https://target.invalid/2.0/")
+                    .setAccessToken("token")
+                    .setHttpClient(client)
+                    .build();
+
+            assertThatThrownBy(() -> smartsheet.userResources().getCurrentUser()).isInstanceOf(SmartsheetException.class);
+            assertThat(proxy.requestLines).containsExactly("CONNECT target.invalid:443 HTTP/1.1");
         }
     }
 }

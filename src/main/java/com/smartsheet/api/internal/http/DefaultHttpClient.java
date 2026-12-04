@@ -383,6 +383,16 @@ public class DefaultHttpClient implements HttpClient {
         return requestEntityCopy;
     }
 
+    /** True for the methods the SDK sends; false for anything else, such as the CONNECT request a proxy tunnel starts with. */
+    private static boolean isApiMethod(String method) {
+        for (HttpMethod apiMethod : HttpMethod.values()) {
+            if (apiMethod.name().equals(method)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
     private HttpEntitySnapshot updateWithResponse(HttpUriRequestBase apacheHttpRequest, HttpClientContext context,
                                                   HttpResponse smartsheetResponse) throws IOException {
@@ -390,18 +400,8 @@ public class DefaultHttpClient implements HttpClient {
         // 'Connection', 'Accept-Encoding', etc. However, if a proxy is used, this may be the proxy's CONNECT
         // request, hence the test for HTTP method first
         org.apache.hc.core5.http.HttpRequest actualRequest = context.getRequest();
-        if (actualRequest != null) {
-            switch (HttpMethod.valueOf(actualRequest.getMethod())) {
-                case GET:
-                case POST:
-                case PUT:
-                case DELETE:
-                case PATCH:
-                    apacheHttpRequest.setHeaders(actualRequest.getHeaders());
-                    break;
-                default:
-                    break;
-            }
+        if (actualRequest != null && isApiMethod(actualRequest.getMethod())) {
+            apacheHttpRequest.setHeaders(actualRequest.getHeaders());
         }
 
         // Set returned headers
