@@ -22,24 +22,28 @@ import com.smartsheet.api.internal.json.JsonSerializer;
 import com.smartsheet.api.internal.util.StreamUtil;
 import com.smartsheet.api.internal.util.Util;
 import com.smartsheet.api.models.Error;
-import org.apache.http.Header;
-import org.apache.http.NoHttpResponseException;
-import org.apache.http.client.ClientProtocolException;
-import org.apache.http.client.NonRepeatableRequestException;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpEntityEnclosingRequestBase;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.client.methods.HttpPost;
-import org.apache.http.client.methods.HttpPut;
-import org.apache.http.client.methods.HttpRequestBase;
-import org.apache.http.client.methods.HttpRequestWrapper;
-import org.apache.http.entity.ContentType;
-import org.apache.http.entity.InputStreamEntity;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.protocol.BasicHttpContext;
-import org.apache.http.protocol.HttpContext;
+import org.apache.hc.client5.http.ClientProtocolException;
+import org.apache.hc.client5.http.classic.methods.HttpDelete;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.classic.methods.HttpPatch;
+import org.apache.hc.client5.http.classic.methods.HttpPost;
+import org.apache.hc.client5.http.classic.methods.HttpPut;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.NoHttpResponseException;
+import org.apache.hc.core5.http.io.entity.InputStreamEntity;
+import org.apache.hc.core5.http.message.StatusLine;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.util.TimeValue;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -138,10 +142,51 @@ public class DefaultHttpClient implements HttpClient {
     private static final String ERROR_OCCURRED = "Error occurred.";
 
     /**
+     * The Apache default retries 429/503 responses by itself, which would stack on top of the Smartsheet-specific retry in
+     * {@link #request(HttpRequest)}. This keeps the pre-5.x behavior: up to 3 immediate retries of I/O failures on
+     * idempotent requests, and no automatic retry based on the response status.
+     */
+    private static final class IoOnlyRetryStrategy extends DefaultHttpRequestRetryStrategy {
+        IoOnlyRetryStrategy() {
+            super(3, TimeValue.ZERO_MILLISECONDS);
+        }
+
+        @Override
+        public boolean retryRequest(org.apache.hc.core5.http.HttpResponse response, int execCount, HttpContext context) {
+            return false;
+        }
+    }
+
+    /**
      * Constructor.
      */
     public DefaultHttpClient() {
-        this(HttpClients.createDefault(), new JacksonJsonSerializer());
+        this(new JacksonJsonSerializer());
+    }
+
+    /**
+     * Constructor that uses the SDK's default Apache client.
+     *
+     * @param jsonSerializer the serializer used to read error responses
+     */
+    public DefaultHttpClient(JsonSerializer jsonSerializer) {
+        this(createDefaultApacheClient(), jsonSerializer);
+    }
+
+    /**
+     * The Apache client used when none is supplied: {@link IoOnlyRetryStrategy}, and a check that a pooled connection is
+     * still alive before it is reused. Without the check, a connection that the server (or a proxy or load balancer) closed
+     * while idle fails on the next request, and HttpClient 5 cannot re-send a request body to recover from that.
+     */
+    private static CloseableHttpClient createDefaultApacheClient() {
+        return HttpClients.custom()
+                .setRetryStrategy(new IoOnlyRetryStrategy())
+                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                        .setDefaultConnectionConfig(ConnectionConfig.custom()
+                                .setValidateAfterInactivity(TimeValue.ZERO_MILLISECONDS)
+                                .build())
+                        .build())
+                .build();
     }
 
     /**
@@ -168,11 +213,11 @@ public class DefaultHttpClient implements HttpClient {
      * @param responseEntity response body
      * @param durationMillis response time in ms
      */
-    public void logRequest(HttpRequestBase request, HttpEntitySnapshot requestEntity,
+    public void logRequest(HttpUriRequestBase request, HttpEntitySnapshot requestEntity,
                            HttpResponse response, HttpEntitySnapshot responseEntity, long durationMillis) throws IOException {
 
-        logger.info("{} {}, Response Code:{}, Request completed in {} ms", request.getMethod(), request.getURI(),
-                response.getStatusCode(), durationMillis);
+        logger.info("{} {}, Response Code:{}, Request completed in {} ms", request.getMethod(),
+                RequestAndResponseData.uriOf(request), response.getStatusCode(), durationMillis);
         logger.debug(LOG_ARG, RequestAndResponseData.of(request, requestEntity, response, responseEntity, REQUEST_RESPONSE_SUMMARY));
     }
 
@@ -191,7 +236,7 @@ public class DefaultHttpClient implements HttpClient {
 
         long start = System.currentTimeMillis();
 
-        HttpRequestBase apacheHttpRequest;
+        HttpUriRequestBase apacheHttpRequest;
         HttpResponse smartsheetResponse;
 
         InputStream bodyStream = null;
@@ -235,7 +280,7 @@ public class DefaultHttpClient implements HttpClient {
 
             // Make the HTTP request
             smartsheetResponse = new HttpResponse();
-            HttpContext context = new BasicHttpContext();
+            HttpClientContext context = HttpClientContext.create();
             try {
                 long startTime = System.currentTimeMillis();
                 apacheHttpResponse = this.httpClient.execute(apacheHttpRequest, context);
@@ -290,27 +335,16 @@ public class DefaultHttpClient implements HttpClient {
                 logger.warn("ClientProtocolException " + e.getMessage());
                 logger.warn(LOG_ARG, RequestAndResponseData.of(apacheHttpRequest, requestEntityCopy, smartsheetResponse,
                         responseEntityCopy, REQUEST_RESPONSE_SUMMARY));
-                try {
-                    // if this is a PUT and was retried by the http client, the body content stream is at the
-                    // end and is a NonRepeatableRequest. If we marked the body content stream prior to execute,
-                    // reset and retry
-                    if (canRetryRequest && e.getCause() instanceof NonRepeatableRequestException) {
-                        if (smartsheetRequest.getEntity() != null) {
-                            smartsheetRequest.getEntity().getContent().reset();
-                        }
-                        continue;
-                    }
-                } catch (IOException ignore) {
-                }
                 throw new HttpClientException(ERROR_OCCURRED, e);
             } catch (NoHttpResponseException e) {
                 logger.warn("NoHttpResponseException {}", e.getMessage());
                 logger.warn(LOG_ARG, RequestAndResponseData.of(apacheHttpRequest, requestEntityCopy, smartsheetResponse,
                         responseEntityCopy, REQUEST_RESPONSE_SUMMARY));
                 try {
-                    // check to see if the response was empty and this was a POST or PATCH. All other HTTP methods
-                    // will be automatically retried by the http client.
-                    // (POST and PATCH are non-idempotent and are not retried automatically, but are safe for us to retry)
+                    // check to see if the response was empty and this was a POST or PATCH. POST and PATCH are
+                    // non-idempotent, so the http client does not retry them, but they are safe for us to retry.
+                    // Idempotent methods without a body are retried by the http client. PUT and DELETE with a body are not:
+                    // HttpClient 5 cannot re-send a body that can only be read once.
                     if (canRetryRequest &&
                             (smartsheetRequest.getMethod() == HttpMethod.POST ||
                              smartsheetRequest.getMethod() == HttpMethod.PATCH)) {
@@ -331,10 +365,11 @@ public class DefaultHttpClient implements HttpClient {
         return smartsheetResponse;
     }
 
-    private HttpEntitySnapshot copyRequestEntity(HttpRequest smartsheetRequest, HttpRequestBase apacheHttpRequest) {
+    private HttpEntitySnapshot copyRequestEntity(HttpRequest smartsheetRequest, HttpUriRequestBase apacheHttpRequest) {
         final HttpEntity entity = smartsheetRequest.getEntity();
         HttpEntitySnapshot requestEntityCopy = null;
-        if (apacheHttpRequest instanceof HttpEntityEnclosingRequestBase && entity != null && entity.getContent() != null) {
+        // a GET never carries a body
+        if (!(apacheHttpRequest instanceof HttpGet) && entity != null && entity.getContent() != null) {
             try {
                 // we need access to the original request stream so we can log it (in the event of errors and/or tracing)
                 requestEntityCopy = new HttpEntitySnapshot(entity);
@@ -342,48 +377,44 @@ public class DefaultHttpClient implements HttpClient {
                 logger.error("failed to make copy of original request entity", iox);
             }
 
-            InputStreamEntity streamEntity = new InputStreamEntity(entity.getContent(), entity.getContentLength());
-            // why?  not supported by library?
-            streamEntity.setChunked(false);
-            ((HttpEntityEnclosingRequestBase) apacheHttpRequest).setEntity(streamEntity);
+            // the Content-Type header (if any) is supplied by the SDK request's headers; a known length is never sent chunked
+            apacheHttpRequest.setEntity(new InputStreamEntity(entity.getContent(), entity.getContentLength(), null));
         }
         return requestEntityCopy;
     }
 
+    /** True for the methods the SDK sends; false for anything else, such as the CONNECT request a proxy tunnel starts with. */
+    private static boolean isApiMethod(String method) {
+        for (HttpMethod apiMethod : HttpMethod.values()) {
+            if (apiMethod.name().equals(method)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
-    private HttpEntitySnapshot updateWithResponse(HttpRequestBase apacheHttpRequest, HttpContext context,
+    private HttpEntitySnapshot updateWithResponse(HttpUriRequestBase apacheHttpRequest, HttpClientContext context,
                                                   HttpResponse smartsheetResponse) throws IOException {
         // Set request headers to values ACTUALLY SENT (not just created by us), this would include:
         // 'Connection', 'Accept-Encoding', etc. However, if a proxy is used, this may be the proxy's CONNECT
         // request, hence the test for HTTP method first
-        Object httpRequest = context.getAttribute("http.request");
-        if (httpRequest != null && HttpRequestWrapper.class.isAssignableFrom(httpRequest.getClass())) {
-            HttpRequestWrapper actualRequest = (HttpRequestWrapper) httpRequest;
-            switch (HttpMethod.valueOf(actualRequest.getMethod())) {
-                case GET:
-                case POST:
-                case PUT:
-                case DELETE:
-                case PATCH:
-                    apacheHttpRequest.setHeaders(actualRequest.getAllHeaders());
-                    break;
-                default:
-                    break;
-            }
+        org.apache.hc.core5.http.HttpRequest actualRequest = context.getRequest();
+        if (actualRequest != null && isApiMethod(actualRequest.getMethod())) {
+            apacheHttpRequest.setHeaders(actualRequest.getHeaders());
         }
 
         // Set returned headers
         smartsheetResponse.setHeaders(new HashMap<>());
-        for (Header header : apacheHttpResponse.getAllHeaders()) {
+        for (Header header : apacheHttpResponse.getHeaders()) {
             smartsheetResponse.getHeaders().put(header.getName(), header.getValue());
         }
-        smartsheetResponse.setStatus(apacheHttpResponse.getStatusLine().getStatusCode(),
-                apacheHttpResponse.getStatusLine().toString());
+        smartsheetResponse.setStatus(apacheHttpResponse.getCode(), new StatusLine(apacheHttpResponse).toString());
 
         // Set returned entities
         if (apacheHttpResponse.getEntity() != null) {
             HttpEntity httpEntity = new HttpEntity();
-            httpEntity.setContentType(apacheHttpResponse.getEntity().getContentType().getValue());
+            httpEntity.setContentType(apacheHttpResponse.getEntity().getContentType());
             httpEntity.setContentLength(apacheHttpResponse.getEntity().getContentLength());
             httpEntity.setContent(apacheHttpResponse.getEntity().getContent());
             smartsheetResponse.setEntity(httpEntity);
@@ -400,8 +431,8 @@ public class DefaultHttpClient implements HttpClient {
      * @param smartsheetRequest (request method and base URI come from here)
      * @return the Apache HTTP request
      */
-    public HttpRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-        HttpRequestBase apacheHttpRequest;
+    public HttpUriRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
+        HttpUriRequestBase apacheHttpRequest;
 
         // Create Apache HTTP request based on the smartsheetRequest request type
         switch (smartsheetRequest.getMethod()) {
@@ -415,7 +446,7 @@ public class DefaultHttpClient implements HttpClient {
                 apacheHttpRequest = new HttpPut(smartsheetRequest.getUri());
                 break;
             case DELETE:
-                apacheHttpRequest = new HttpDeleteWithBody(smartsheetRequest.getUri());
+                apacheHttpRequest = new HttpDelete(smartsheetRequest.getUri());
                 break;
             case PATCH:
                 apacheHttpRequest = new HttpPatch(smartsheetRequest.getUri());
