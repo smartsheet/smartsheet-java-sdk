@@ -147,7 +147,7 @@ The Passthrough mechanism provides raw JSON-level API access by bypassing the SD
 
 ### Logging Infrastructure
 
-The SDK employs a dual logging system: SLF4J for production logging with pluggable framework support (Logback, Log4j, java.util.logging), and Trace for console-based development/debugging with system property configuration. SLF4J integration occurs through `LoggerFactory.getLogger(ClassName.class)` calls in `AbstractResources` and `DefaultHttpClient`, logging at three levels: INFO for successful API requests with method/URI/status/duration (e.g., "GET https://api.smartsheet.com/2.0/sheets/123, Response Code:200, Request completed in 245 ms"), DEBUG for request/response summaries via `RequestAndResponseData` objects that capture headers and body summaries with JSON formatting, and WARN for failed requests with complete details including full request/response bodies for diagnostic purposes. The `logRequest()` hook in `DefaultHttpClient` (`DefaultHttpClient.java:171-177`) is invoked after every HTTP request completes, receiving the `HttpRequestBase`, `HttpEntitySnapshot` for request, `HttpResponse`, `HttpEntitySnapshot` for response, and duration in milliseconds, logging INFO message with basic request metadata, and calling `RequestAndResponseData.of(request, requestEntity, response, responseEntity, REQUEST_RESPONSE_SUMMARY)` to create a DEBUG-level detailed log entry. `RequestAndResponseData` captures request headers (e.g., Authorization, User-Agent, Content-Type), request body (full or summarized depending on Trace set), response headers (e.g., Content-Type, Content-Length, X-Smartsheet-RequestId), and response body (full or summarized), supporting selective logging via `Set<Trace>` parameter—the `REQUEST_RESPONSE_SUMMARY` constant includes RequestHeaders, RequestBodySummary, ResponseHeaders, and ResponseBodySummary for balanced verbosity. Trace console logging is configured via system properties: `Smartsheet.trace.parts` specifies what to log (comma-separated Trace enum values: RequestHeaders, RequestBody, RequestBodySummary, ResponseHeaders, ResponseBody, ResponseBodySummary, Request, Response), `Smartsheet.trace.pretty` enables/disables JSON pretty-printing (default true), and output is written to a configurable `PrintWriter` (default `System.out`). The `Trace` enum defines logging granularity flags, with `Trace.parse(String)` converting the property string to a `Set<Trace>` for evaluation. Pretty print formatting (`Smartsheet.trace.pretty=true`) indents JSON with proper nesting for human readability, while compact format (`false`) writes single-line JSON for machine parsing. Response log truncation prevents log overflow via the `Smartsheet.responseLogChars` system property (`AbstractResources.PROPERTY_RESPONSE_LOG_CHARS`) which sets a maximum character limit for logged response bodies (default implementation respects this limit). Performance implications vary by level: INFO logging adds negligible overhead (simple string concatenation), DEBUG adds moderate overhead (JSON parsing and formatting for every request/response), and Trace adds significant overhead (full request/response capture to console). Multipart request body logging is suppressed (via `isMultipart()` check) to avoid dumping large file uploads to logs, and download responses skip body logging when operation specifies a download path (`operation[dl_path]` check) to conserve memory on binary content.
+The SDK employs a dual logging system: SLF4J for production logging with pluggable framework support (Logback, Log4j, java.util.logging), and Trace for console-based development/debugging with system property configuration. SLF4J integration occurs through `LoggerFactory.getLogger(ClassName.class)` calls in `AbstractResources` and `DefaultHttpClient`, logging at three levels: INFO for successful API requests with method/URI/status/duration (e.g., "GET https://api.smartsheet.com/2.0/sheets/123, Response Code:200, Request completed in 245 ms"), DEBUG for request/response summaries via `RequestAndResponseData` objects that capture headers and body summaries with JSON formatting, and WARN for failed requests with complete details including full request/response bodies for diagnostic purposes. The `logRequest()` hook in `DefaultHttpClient` (`DefaultHttpClient.java:171-177`) is invoked after every HTTP request completes, receiving the `HttpUriRequestBase`, `HttpEntitySnapshot` for request, `HttpResponse`, `HttpEntitySnapshot` for response, and duration in milliseconds, logging INFO message with basic request metadata, and calling `RequestAndResponseData.of(request, requestEntity, response, responseEntity, REQUEST_RESPONSE_SUMMARY)` to create a DEBUG-level detailed log entry. `RequestAndResponseData` captures request headers (e.g., Authorization, User-Agent, Content-Type), request body (full or summarized depending on Trace set), response headers (e.g., Content-Type, Content-Length, X-Smartsheet-RequestId), and response body (full or summarized), supporting selective logging via `Set<Trace>` parameter—the `REQUEST_RESPONSE_SUMMARY` constant includes RequestHeaders, RequestBodySummary, ResponseHeaders, and ResponseBodySummary for balanced verbosity. Trace console logging is configured via system properties: `Smartsheet.trace.parts` specifies what to log (comma-separated Trace enum values: RequestHeaders, RequestBody, RequestBodySummary, ResponseHeaders, ResponseBody, ResponseBodySummary, Request, Response), `Smartsheet.trace.pretty` enables/disables JSON pretty-printing (default true), and output is written to a configurable `PrintWriter` (default `System.out`). The `Trace` enum defines logging granularity flags, with `Trace.parse(String)` converting the property string to a `Set<Trace>` for evaluation. Pretty print formatting (`Smartsheet.trace.pretty=true`) indents JSON with proper nesting for human readability, while compact format (`false`) writes single-line JSON for machine parsing. Response log truncation prevents log overflow via the `Smartsheet.responseLogChars` system property (`AbstractResources.PROPERTY_RESPONSE_LOG_CHARS`) which sets a maximum character limit for logged response bodies (default implementation respects this limit). Performance implications vary by level: INFO logging adds negligible overhead (simple string concatenation), DEBUG adds moderate overhead (JSON parsing and formatting for every request/response), and Trace adds significant overhead (full request/response capture to console). Multipart request body logging is suppressed (via `isMultipart()` check) to avoid dumping large file uploads to logs, and download responses skip body logging when operation specifies a download path (`operation[dl_path]` check) to conserve memory on binary content.
 
 **Cross-reference:** See [Client Initialization](#client-initialization) for logger setup, [Request Lifecycle](#request-lifecycle) for when logRequest() is invoked, [Response Handling](#response-handling) for content cloning that enables logging, and [Retry Logic and Backoff](#retry-logic-and-backoff) for retry attempt logging.
 
@@ -406,39 +406,45 @@ ProxyHttpClient proxyHttpClient = new ProxyHttpClient("localhost", 8080);
 Smartsheet smartsheet = SmartsheetFactory.custom().setHttpClient(proxyHttpClient).build();
 ``` 
 
+The proxy is set on the Apache client that the SmartsheetBuilder's client is built with. An Apache client you supply
+keeps its own configuration, so the sample also sets up the two things the default client does: no HttpClient retry
+of 429/503 responses (the SDK retries those itself), and a check that a pooled connection is still alive before it is reused.
+
 ```java
 import com.smartsheet.api.internal.http.DefaultHttpClient;
-import com.smartsheet.api.internal.http.HttpRequest;
-import org.apache.http.HttpHost;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpRequestBase;
+import com.smartsheet.api.internal.json.JacksonJsonSerializer;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.core5.http.HttpResponse;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.util.TimeValue;
 
 public class ProxyHttpClient extends DefaultHttpClient {
 
-    private String proxyHost;
-    private Integer proxyPort;
-
-    public ProxyHttpClient(String proxyHost, Integer proxyPort) {
-        this.proxyHost = proxyHost;
-        this.proxyPort = proxyPort;
+    public ProxyHttpClient(String proxyHost, int proxyPort) {
+        super(createApacheClient(proxyHost, proxyPort), new JacksonJsonSerializer());
     }
 
-    /** Override this method to inject additional headers, or setup proxy information
-     * on the request.
-     */
-    @Override
-    public HttpRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-        HttpRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
-
-        RequestConfig.Builder builder = RequestConfig.custom();
-        if (apacheHttpRequest.getConfig() != null) {
-            builder = RequestConfig.copy(apacheHttpRequest.getConfig());
-        }
-        HttpHost proxy = new HttpHost(proxyHost, proxyPort, "http");
-        builder.setProxy(proxy);
-        RequestConfig config = builder.build();
-        apacheHttpRequest.setConfig(config);
-        return apacheHttpRequest;
+    private static CloseableHttpClient createApacheClient(String proxyHost, int proxyPort) {
+        return HttpClientBuilder.create()
+                .setProxy(new HttpHost("http", proxyHost, proxyPort))
+                // retry I/O failures only; the SDK retries 429/503 itself
+                .setRetryStrategy(new DefaultHttpRequestRetryStrategy(3, TimeValue.ZERO_MILLISECONDS) {
+                    @Override
+                    public boolean retryRequest(HttpResponse response, int execCount, HttpContext context) {
+                        return false;
+                    }
+                })
+                // do not reuse a pooled connection that was closed while idle
+                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                        .setDefaultConnectionConfig(ConnectionConfig.custom()
+                                .setValidateAfterInactivity(TimeValue.ZERO_MILLISECONDS).build())
+                        .build())
+                .build();
     }
 }
 ```

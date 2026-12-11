@@ -44,7 +44,6 @@ import com.smartsheet.api.internal.json.JacksonJsonSerializer;
 import com.smartsheet.api.internal.json.JsonSerializer;
 import com.smartsheet.api.internal.util.CleanerUtil;
 import com.smartsheet.api.internal.util.Util;
-import org.apache.http.impl.client.HttpClients;
 
 import java.io.IOException;
 import java.net.URI;
@@ -314,7 +313,7 @@ public class SmartsheetImpl implements Smartsheet {
         this.accessToken = new AtomicReference<>(accessToken);
         this.jsonSerializer = (jsonSerializer == null) ? new JacksonJsonSerializer() : jsonSerializer;
         this.httpClient = (httpClient == null)
-                ? new DefaultHttpClient(HttpClients.createDefault(), this.jsonSerializer) : httpClient;
+                ? new DefaultHttpClient(this.jsonSerializer) : httpClient;
         CleanerUtil.register(this, CleanerUtil.closeQuietly(this.httpClient));
 
         this.assumedUser = new AtomicReference<>(null);
