@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [x.x.x] - Unreleased
 
+## [5.1.0] - 2026-12-09
+
 ### Added
 - `GovernanceResources.getDataClassificationSettings(long planId)` and `GovernanceResources.getDataClassificationSettings(String assetType, long assetId)` to retrieve data classification settings for a plan.
 - `DataClassificationSettings`, `DataClassificationLabel`, `DataClassificationDowngradeApprovalSettings`, `DataClassificationApproverEntry`, and `DataClassificationLabelApproverEntry` models.
