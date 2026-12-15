@@ -18,7 +18,7 @@ package com.smartsheet.api.sdktest;
 
 import com.smartsheet.api.internal.http.DefaultHttpClient;
 import com.smartsheet.api.internal.http.HttpRequest;
-import org.apache.http.client.methods.HttpRequestBase;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 
 class TestHttpClient extends DefaultHttpClient {
 
@@ -29,8 +29,8 @@ class TestHttpClient extends DefaultHttpClient {
     }
 
     @Override
-    public HttpRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
-        HttpRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
+    public HttpUriRequestBase createApacheRequest(HttpRequest smartsheetRequest) {
+        HttpUriRequestBase apacheHttpRequest = super.createApacheRequest(smartsheetRequest);
         apacheHttpRequest.addHeader("Api-Scenario", apiScenario);
         return apacheHttpRequest;
     }

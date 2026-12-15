@@ -17,7 +17,7 @@
 package com.smartsheet.api.internal.http;
 
 import com.smartsheet.api.internal.util.StreamUtil;
-import org.apache.http.entity.ContentType;
+import org.apache.hc.core5.http.ContentType;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;

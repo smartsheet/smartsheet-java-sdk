@@ -17,9 +17,10 @@
 package com.smartsheet.api.internal.http;
 
 import com.smartsheet.api.Trace;
-import org.apache.http.Header;
-import org.apache.http.client.methods.HttpRequestBase;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.core5.http.Header;
 
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
@@ -278,18 +279,18 @@ public class RequestAndResponseData {
     /**
      * factory method for creating a RequestAndResponseData object from request and response data with the specifid trace fields
      */
-    public static RequestAndResponseData of(HttpRequestBase request, HttpEntitySnapshot requestEntity,
+    public static RequestAndResponseData of(HttpUriRequestBase request, HttpEntitySnapshot requestEntity,
                                             HttpResponse response, HttpEntitySnapshot responseEntity,
                                             Set<Trace> traces) {
         RequestData.Builder requestBuilder = new RequestData.Builder();
         ResponseData.Builder responseBuilder = new ResponseData.Builder();
 
         if (request != null) {
-            requestBuilder.withCommand(request.getMethod() + " " + request.getURI());
+            requestBuilder.withCommand(request.getMethod() + " " + uriOf(request));
             boolean binaryBody = false;
-            if (traces.contains(Trace.RequestHeaders) && request.getAllHeaders() != null) {
+            if (traces.contains(Trace.RequestHeaders) && request.getHeaders() != null) {
                 requestBuilder.withHeaders();
-                for (Header header : request.getAllHeaders()) {
+                for (Header header : request.getHeaders()) {
                     String headerName = header.getName();
                     String headerValue = header.getValue();
                     if ("Authorization".equals(headerName) && headerValue.length() > 0) {
@@ -335,6 +336,17 @@ public class RequestAndResponseData {
             }
         }
         return new RequestAndResponseData(requestBuilder.build(), responseBuilder.build());
+    }
+
+    /**
+     * the absolute URI of an Apache request, as it was handed to the request (the 5.x accessor can throw a checked exception)
+     */
+    static String uriOf(HttpUriRequestBase request) {
+        try {
+            return String.valueOf(request.getUri());
+        } catch (URISyntaxException e) {
+            return request.getRequestUri();
+        }
     }
 
     static String binaryBody(HttpEntitySnapshot entity) {
