@@ -68,6 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          DESCRIPTION="$(printf '%s' "$DESCRIPTION" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           case "$REASON" in
             none) CODE=0 ;;
             compromised) CODE=1 ;;
@@ -100,7 +101,7 @@ jobs:
             curl -fsS "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$FINGERPRINT" \
               | GNUPGHOME="$CHECK_HOME" gpg --batch --import 2>/dev/null || true
             STATE="$(GNUPGHOME="$CHECK_HOME" gpg --list-keys --with-colons "$FINGERPRINT" 2>/dev/null \
-              | awk -F: '/^pub/{print $2; exit}')"
+              | awk -F: '/^pub/{print $2; exit}' || true)"
             if [ "$STATE" = "r" ]; then
               echo "Keyserver shows the key as revoked."
               exit 0
