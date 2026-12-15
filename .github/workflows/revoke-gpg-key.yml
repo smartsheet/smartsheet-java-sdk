@@ -7,14 +7,6 @@ on:
         description: Full 40-character fingerprint of the key to revoke. The job aborts if the secret holds a different key.
         required: true
         type: string
-      key:
-        description: Which stored key to revoke.
-        required: true
-        type: choice
-        options:
-          - current
-          - old
-        default: old
       reason:
         description: Revocation reason.
         required: true
@@ -46,8 +38,8 @@ jobs:
       REASON: ${{ inputs.reason }}
       DESCRIPTION: ${{ inputs.description }}
       DRY_RUN: ${{ inputs.dry-run }}
-      GPG_PRIVATE_KEY: ${{ inputs.key == 'old' && secrets.GPG_PRIVATE_KEY_OLD || secrets.GPG_PRIVATE_KEY }}
-      GPG_PASSPHRASE: ${{ inputs.key == 'old' && secrets.GPG_PASSPHRASE_OLD || secrets.GPG_PASSPHRASE }}
+      GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
       KEYSERVER: hkps://keyserver.ubuntu.com
     steps:
       - name: Import key into a temporary keyring
