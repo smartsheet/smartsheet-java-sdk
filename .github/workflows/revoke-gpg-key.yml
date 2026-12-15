@@ -1,0 +1,124 @@
+name: Revoke GPG Key
+
+on:
+  workflow_dispatch:
+    inputs:
+      fingerprint:
+        description: Full 40-character fingerprint of the key to revoke. The job aborts if the secret holds a different key.
+        required: true
+        type: string
+      key:
+        description: Which stored key to revoke.
+        required: true
+        type: choice
+        options:
+          - current
+          - old
+        default: old
+      reason:
+        description: Revocation reason.
+        required: true
+        type: choice
+        options:
+          - compromised
+          - superseded
+          - no-longer-used
+          - none
+        default: compromised
+      description:
+        description: Optional single-line note stored in the revocation certificate.
+        required: false
+        type: string
+      dry-run:
+        description: Generate and check the certificate, but do not upload it.
+        required: true
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  revoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FINGERPRINT: ${{ inputs.fingerprint }}
+      REASON: ${{ inputs.reason }}
+      DESCRIPTION: ${{ inputs.description }}
+      DRY_RUN: ${{ inputs.dry-run }}
+      GPG_PRIVATE_KEY: ${{ inputs.key == 'old' && secrets.GPG_PRIVATE_KEY_OLD || secrets.GPG_PRIVATE_KEY }}
+      GPG_PASSPHRASE: ${{ inputs.key == 'old' && secrets.GPG_PASSPHRASE_OLD || secrets.GPG_PASSPHRASE }}
+      KEYSERVER: hkps://keyserver.ubuntu.com
+    steps:
+      - name: Import key into a temporary keyring
+        run: |
+          set -euo pipefail
+          umask 077
+          GNUPGHOME="$(mktemp -d)"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          export GNUPGHOME
+          printf '%s' "$GPG_PASSPHRASE" > "$GNUPGHOME/pass"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback \
+            --passphrase-file "$GNUPGHOME/pass" --import
+
+          if ! [[ "$FINGERPRINT" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+            echo "::error::Fingerprint must be 40 hex characters."
+            exit 1
+          fi
+          FOUND="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+          if [ "$(echo "$FOUND" | tr a-f A-F)" != "$(echo "$FINGERPRINT" | tr a-f A-F)" ]; then
+            echo "::error::Stored key is $FOUND, not the requested key. Nothing was revoked."
+            exit 1
+          fi
+          echo "Key matches: $FOUND"
+
+      - name: Generate revocation certificate
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$REASON" in
+            none) CODE=0 ;;
+            compromised) CODE=1 ;;
+            superseded) CODE=2 ;;
+            no-longer-used) CODE=3 ;;
+          esac
+          {
+            printf 'y\n%s\n' "$CODE"
+            [ -n "$DESCRIPTION" ] && printf '%s\n' "$DESCRIPTION"
+            printf '\ny\n'
+          } | gpg --no-tty --yes --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" \
+            --command-fd 0 --output "$GNUPGHOME/revoke.asc" --gen-revoke "$FINGERPRINT"
+          grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$GNUPGHOME/revoke.asc"
+          echo "Revocation certificate generated."
+
+      - name: Apply and publish revocation
+        if: ${{ !inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          gpg --batch --import "$GNUPGHOME/revoke.asc"
+          gpg --batch --keyserver "$KEYSERVER" --send-keys "$FINGERPRINT"
+          echo "Revocation uploaded to $KEYSERVER."
+
+      - name: Check keyserver
+        if: ${{ !inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          CHECK_HOME="$(mktemp -d)"
+          for attempt in 1 2 3 4 5 6; do
+            curl -fsS "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$FINGERPRINT" \
+              | GNUPGHOME="$CHECK_HOME" gpg --batch --import 2>/dev/null || true
+            STATE="$(GNUPGHOME="$CHECK_HOME" gpg --list-keys --with-colons "$FINGERPRINT" 2>/dev/null \
+              | awk -F: '/^pub/{print $2; exit}')"
+            if [ "$STATE" = "r" ]; then
+              echo "Keyserver shows the key as revoked."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::warning::Keyserver does not show the revocation yet. Check again later."
+
+      - name: Remove key material
+        if: always()
+        run: |
+          gpgconf --kill gpg-agent || true
+          rm -rf "$GNUPGHOME"
