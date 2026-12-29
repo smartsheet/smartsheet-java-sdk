@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [x.x.x] - Unreleased
 
+### Security
+- Upgraded Jackson to 2.21.7 to fix known vulnerabilities in `jackson-core` and `jackson-databind`.
+- Upgraded vulnerable transitive dependencies of the test and build tooling and the Gradle wrapper to 8.14.4.
+
 ## [5.1.0] - 2026-12-09
 
 ### Added
