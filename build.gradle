@@ -1,3 +1,23 @@
+// Patched versions of transitive dependencies pulled in by the build plugins below
+buildscript {
+    dependencies {
+        constraints {
+            classpath('org.bouncycastle:bcprov-jdk18on:1.87')
+            classpath('org.bouncycastle:bcpg-jdk18on:1.87')
+            classpath('org.bouncycastle:bcpkix-jdk18on:1.87')
+            classpath('org.apache.tika:tika-core:3.2.2')
+            classpath('org.codehaus.plexus:plexus-utils:3.6.1')
+            classpath('org.eclipse.jgit:org.eclipse.jgit:5.13.4.202507202350-r')
+            classpath('com.thoughtworks.xstream:xstream:1.4.21')
+            classpath('com.squareup.okio:okio:3.4.0')
+            classpath('commons-beanutils:commons-beanutils:1.11.0')
+            classpath('commons-collections:commons-collections:3.2.2')
+            classpath('xerces:xercesImpl:2.12.2')
+            classpath('org.apache.commons:commons-lang3:3.18.0')
+        }
+    }
+}
+
 // Gradle plugins - these add extra Gradle tasks and lets us extend Gradle's capabilities
 plugins {
     // ** COMPILATION PLUGINS **
@@ -49,9 +69,9 @@ ext {
     commonsIoVersion = '2.7'
     httpClientVersion = '4.5.13'
     httpMimeVersion = '4.5'
-    jacksonCoreVersion = '2.18.11'
-    jacksonJsr310Version = '2.20.0'
-    jacksonDatabindVersion = '2.18.11'
+    jacksonCoreVersion = '2.21.7'
+    jacksonJsr310Version = '2.21.7'
+    jacksonDatabindVersion = '2.21.7'
     jacocoVersion = '0.8.10'
     jettyServerVersion = '9.4.41.v20210516'
     jUnitJupiterVersion = '5.5.1'
@@ -103,6 +123,18 @@ dependencies {
     testImplementation "io.github.resilience4j:resilience4j-retry:${resilience4jVersion}"
     testImplementation "org.wiremock:wiremock:${wiremockVersion}"
     testImplementation "javax.servlet:javax.servlet-api:${javaxServletVersion}"
+
+    // Patched versions of transitive dependencies pulled in by wiremock
+    constraints {
+        testImplementation('org.eclipse.jetty.http2:http2-common:11.0.26')
+        testImplementation('org.apache.httpcomponents.client5:httpclient5:5.6.4')
+        testImplementation('org.apache.httpcomponents.core5:httpcore5:5.4.3')
+        testImplementation('org.apache.httpcomponents.core5:httpcore5-h2:5.4.3')
+        testImplementation('com.google.guava:guava:33.7.2-jre')
+        testImplementation('com.github.jknack:handlebars:4.5.2')
+        testImplementation('com.github.jknack:handlebars-helpers:4.5.2')
+        testImplementation('net.minidev:json-smart:2.5.2')
+    }
 }
 
 // Configuration for our Javadocs
